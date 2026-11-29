@@ -110,7 +110,7 @@ list.addEventListener('click', async event => {
 renderNotes();
 
 // --- Повторяющийся таймер на 15 минут со звуком и отображением ---
-const TIMER_MS = 15 * 60 * 1000;
+const TIMER_MS = 1 * 60 * 1000;
 const timerEl = document.getElementById('timer-value');
 
 let remaining = TIMER_MS;
