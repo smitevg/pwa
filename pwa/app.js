@@ -109,27 +109,38 @@ list.addEventListener('click', async event => {
 
 renderNotes();
 
-// --- Повторяющийся таймер на 15 минут со звуком и отображением ---
-const TIMER_MS = 1 * 60 * 1000;
+// --- Помидор: 25 минут работы / 5 минут перерыва, кнопки Старт и Стоп ---
+const WORK_MS = 25 * 60 * 1000;
+const BREAK_MS = 5 * 60 * 1000;
+
 const timerEl = document.getElementById('timer-value');
+const startBtn = document.getElementById('timer-start');
+const stopBtn = document.getElementById('timer-stop');
 
-let remaining = TIMER_MS;
-let lastTick = Date.now();
+let remaining = WORK_MS;          // сколько осталось в текущем отрезке
+let isWork = true;                // сейчас работа или перерыв
+let running = false;              // идёт ли отсчёт
+let intervalId = null;
+let lastTick = 0;
 
-function beep() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.3, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.4);
-  } catch (e) {
-    // звук не обязателен — молча пропускаем
+function beep(times = 1) {
+  for (let i = 0; i < times; i++) {
+    setTimeout(() => {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.3, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.4);
+      } catch (e) {
+        // звук не обязателен — молча пропускаем
+      }
+    }, i * 500);
   }
 }
 
@@ -145,16 +156,36 @@ function tick() {
   lastTick = now;
 
   if (remaining <= 0) {
-    beep();
-    remaining = TIMER_MS;          // отсчёт заново — таймер повторяющийся
+    beep(isWork ? 2 : 1);        // работа закончилась — два сигнала, перерыв — один
+    isWork = !isWork;
+    remaining = isWork ? WORK_MS : BREAK_MS;
   }
 
   timerEl.textContent = format(remaining);
 }
 
-lastTick = Date.now();
+function start() {
+  if (running) return;
+  running = true;
+  startBtn.disabled = true;
+  stopBtn.disabled = false;
+  lastTick = Date.now();
+  intervalId = setInterval(tick, 250);
+}
+
+function stop() {
+  if (!running) return;
+  running = false;
+  clearInterval(intervalId);
+  intervalId = null;
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+}
+
+startBtn.addEventListener('click', start);
+stopBtn.addEventListener('click', stop);
+
 timerEl.textContent = format(remaining);
-setInterval(tick, 250);            // плавный счётчик, обновляется 4 раза/с
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js');

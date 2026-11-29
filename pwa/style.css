@@ -51,4 +51,36 @@ li {
   border-radius: 8px;
 }
 
-.timer { text-align: center; font-size: 48px; font-variant-numeric: tabular-nums; letter-spacing: 2px; margin: 12px 0 16px; color: #2563eb; }
+.timer {
+  text-align: center;
+  margin: 12px 0 16px;
+}
+
+.timer-value {
+  display: block;
+  font-size: 48px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+  color: #2563eb;
+}
+
+.timer-controls {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.timer-controls button {
+  padding: 8px 16px;
+  font-size: 14px;
+}
+
+#timer-stop {
+  background: #d97706;
+}
+
+#timer-stop[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
