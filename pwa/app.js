@@ -109,6 +109,53 @@ list.addEventListener('click', async event => {
 
 renderNotes();
 
+// --- Повторяющийся таймер на 15 минут со звуком и отображением ---
+const TIMER_MS = 15 * 60 * 1000;
+const timerEl = document.getElementById('timer-value');
+
+let remaining = TIMER_MS;
+let lastTick = Date.now();
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.4);
+  } catch (e) {
+    // звук не обязателен — молча пропускаем
+  }
+}
+
+function format(ms) {
+  const m = Math.floor(ms / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function tick() {
+  const now = Date.now();
+  remaining -= now - lastTick;
+  lastTick = now;
+
+  if (remaining <= 0) {
+    beep();
+    remaining = TIMER_MS;          // отсчёт заново — таймер повторяющийся
+  }
+
+  timerEl.textContent = format(remaining);
+}
+
+lastTick = Date.now();
+timerEl.textContent = format(remaining);
+setInterval(tick, 250);            // плавный счётчик, обновляется 4 раза/с
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js');
 }

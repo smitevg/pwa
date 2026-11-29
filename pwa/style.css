@@ -50,3 +50,5 @@ li {
   margin-bottom: 8px;
   border-radius: 8px;
 }
+
+.timer { text-align: center; font-size: 48px; font-variant-numeric: tabular-nums; letter-spacing: 2px; margin: 12px 0 16px; color: #2563eb; }
