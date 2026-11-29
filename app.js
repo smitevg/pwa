@@ -144,6 +144,19 @@ function beep(times = 1) {
   }
 }
 
+function vibrate(times = 1) {
+  if (!('vibrate' in navigator)) return;
+  try {
+    const pattern = [];
+    for (let i = 0; i < times; i++) {
+      pattern.push(120, 80);   // 120 мс вибрация, 80 мс пауза
+    }
+    navigator.vibrate(pattern);
+  } catch (e) {
+    // нет вибромотора или браузер не поддерживает — молча пропускаем
+  }
+}
+
 function format(ms) {
   const m = Math.floor(ms / 60000);
   const s = Math.floor((ms % 60000) / 1000);
@@ -157,6 +170,7 @@ function tick() {
 
   if (remaining <= 0) {
     beep(isWork ? 2 : 1);        // работа закончилась — два сигнала, перерыв — один
+    vibrate(isWork ? 2 : 1); // работа — два импульса, перерыв — один
     isWork = !isWork;
     remaining = isWork ? WORK_MS : BREAK_MS;
   }
@@ -165,7 +179,9 @@ function tick() {
 }
 
 function start() {
+  vibrate(1);
   if (running) return;
+  beep(1); 
   running = true;
   startBtn.disabled = true;
   stopBtn.disabled = false;
