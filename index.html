@@ -45,23 +45,21 @@
 
     <section class="table-section">
       <h2>
-        Таблица 10 × 300
+        Таблица 30 × 2000
         <span id="table-status" class="table-status">…</span>
       </h2>
       <div class="table-wrap">
         <table id="data-table">
-          <thead>
-            <tr>
-              <th></th>
-              <th>1</th><th>2</th><th>3</th><th>4</th><th>5</th>
-              <th>6</th><th>7</th><th>8</th><th>9</th><th>10</th>
-            </tr>
-          </thead>
+          <thead id="data-thead"></thead>
           <tbody id="data-tbody"></tbody>
         </table>
       </div>
       <div class="table-controls">
-        <button id="table-clear" type="button">Очистить таблицу</button>
+        <button id="table-export" type="button">Экспорт</button>
+        <button id="table-import" type="button">Импорт</button>
+        <button id="table-clear" type="button">Очистить</button>
+        <input id="table-import-file" type="file"
+              accept=".json,application/json" hidden>
       </div>
     </section>
   </main>

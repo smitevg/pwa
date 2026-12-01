@@ -4,6 +4,9 @@
 const DB_NAME = 'notes-db';
 const STORE_NAME = 'notes';
 
+const TABLE_ROWS = 2000;
+const TABLE_COLS = 30;
+
 function openDb() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 1);
@@ -577,37 +580,73 @@ function scheduleTableSave() {
   tableSaveTimer = setTimeout(persistTable, 500);
 }
 
-function renderTable() {
+function renderTableHeader() {
+  const thead = document.getElementById('data-thead');
+  if (!thead) return;
+  const tr = document.createElement('tr');
+  tr.appendChild(document.createElement('th')); // угол
+  for (let c = 0; c < TABLE_COLS; c++) {
+    const th = document.createElement('th');
+    th.textContent = String(c + 1);
+    tr.appendChild(th);
+  }
+  thead.innerHTML = '';
+  thead.appendChild(tr);
+}
+
+let renderToken = 0;
+
+function renderTableBody() {
   if (!tableBodyEl) return;
+  const myToken = ++renderToken;   // отменяет предыдущий незавершённый рендер
+  tableBodyEl.innerHTML = '';
 
-  const frag = document.createDocumentFragment();
+  const CHUNK_ROWS = 40;           // ~1200 инпутов за кадр
+  let r = 0;
 
-  for (let r = 0; r < TABLE_ROWS; r++) {
-    const tr = document.createElement('tr');
+  function step() {
+    if (myToken !== renderToken) return;   // нас сменил новый рендер — выходим
 
-    const num = document.createElement('td');
-    num.className = 'row-num';
-    num.textContent = String(r + 1);
-    tr.appendChild(num);
+    const frag = document.createDocumentFragment();
+    const end = Math.min(r + CHUNK_ROWS, TABLE_ROWS);
 
-    for (let c = 0; c < TABLE_COLS; c++) {
-      const td = document.createElement('td');
-      const inp = document.createElement('input');
-      inp.type = 'text';
-      inp.dataset.r = String(r);
-      inp.dataset.c = String(c);
-      inp.value = tableData[r][c];
-      inp.autocomplete = 'off';
-      inp.spellcheck = false;
-      td.appendChild(inp);
-      tr.appendChild(td);
+    for (; r < end; r++) {
+      const tr = document.createElement('tr');
+
+      const num = document.createElement('td');
+      num.className = 'row-num';
+      num.textContent = String(r + 1);
+      tr.appendChild(num);
+
+      const rowData = tableData[r] || [];
+      for (let c = 0; c < TABLE_COLS; c++) {
+        const td = document.createElement('td');
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.dataset.r = String(r);
+        inp.dataset.c = String(c);
+        inp.value = rowData[c] || '';
+        inp.autocomplete = 'off';
+        inp.spellcheck = false;
+        td.appendChild(inp);
+        tr.appendChild(td);
+      }
+      frag.appendChild(tr);
     }
 
-    frag.appendChild(tr);
+    tableBodyEl.appendChild(frag);
+
+    if (r < TABLE_ROWS) {
+      requestAnimationFrame(step);
+    }
   }
 
-  tableBodyEl.innerHTML = '';
-  tableBodyEl.appendChild(frag);
+  requestAnimationFrame(step);
+}
+
+function renderTable() {
+  renderTableHeader();
+  renderTableBody();
 }
 
 if (tableBodyEl) {
@@ -641,6 +680,97 @@ if (tableClearBtn) {
   });
 }
 
+/* ----- Экспорт / импорт таблицы ----- */
+const tableExportBtn = document.getElementById('table-export');
+const tableImportBtn = document.getElementById('table-import');
+const tableImportFile = document.getElementById('table-import-file');
+
+function buildTablePayload() {
+  return {
+    app: 'notes-table',
+    version: 1,
+    rows: TABLE_ROWS,
+    cols: TABLE_COLS,
+    exportedAt: new Date().toISOString(),
+    data: tableData
+  };
+}
+
+function exportTableToFile() {
+  // на случай, если в буфере есть несохранённые правки — фиксируем
+  if (tableSaveTimer) persistTable();
+
+  const payload = buildTablePayload();
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `table-${ts}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTableStatus('Экспортировано', true);
+}
+
+function extractRowsFromPayload(parsed) {
+  if (!parsed) throw new Error('Пустой файл');
+  // принимаем как {data: [...]}, так и просто двумерный массив
+  const raw = Array.isArray(parsed) ? parsed : parsed.data;
+  if (!Array.isArray(raw)) throw new Error('Нет поля "data" с массивом строк');
+  if (raw.length > TABLE_ROWS * 5) throw new Error('Слишком много строк');
+  return raw;
+}
+
+async function importTableFromFile(file) {
+  const text = await file.text();
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new Error('Файл не является корректным JSON');
+  }
+
+  const rawRows = extractRowsFromPayload(parsed);
+
+  if (!confirm('Заменить текущее содержимое таблицы данными из файла?')) {
+    return false;
+  }
+
+  tableData = normalizeTableRows(rawRows);
+  renderTable();
+  await persistTable();
+  setTableStatus('Импортировано', true);
+  return true;
+}
+
+if (tableExportBtn) {
+  tableExportBtn.addEventListener('click', exportTableToFile);
+}
+
+if (tableImportBtn && tableImportFile) {
+  tableImportBtn.addEventListener('click', () => tableImportFile.click());
+
+  tableImportFile.addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    // сбрасываем input, чтобы повторный выбор того же файла снова триггерил change
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      await importTableFromFile(file);
+    } catch (e) {
+      console.warn('importTableFromFile:', e);
+      setTableStatus('Ошибка импорта', false);
+      alert('Не удалось импортировать файл: ' + (e.message || e));
+    }
+  });
+}
+
 window.addEventListener('beforeunload', () => {
   if (tableSaveTimer) persistTable();
 });
@@ -649,9 +779,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && tableSaveTimer) persistTable();
 });
 
+
+
+
 (async function initTable() {
+  renderTableHeader();                       // шапка видна сразу
   const record = await loadTableRecord();
   tableData = normalizeTableRows(record && record.rows);
-  renderTable();
+  renderTableBody();
   setTableStatus(record ? 'Загружено' : 'Пусто', !!record);
 })();
