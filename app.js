@@ -487,12 +487,11 @@ const fiveMinTimer = createRepeatingTimer({
 });
 
 /* ============================
-   ТАБЛИЦА 10 × 300 (IndexedDB)
+   ТАБЛИЦА 30 × 2000 (IndexedDB)
    ============================ */
 const TABLE_DB = 'notes-table-db';
 const TABLE_STORE = 'table';
 const TABLE_KEY = 'main';
-
 
 const tableBodyEl = document.getElementById('data-tbody');
 const tableStatusEl = document.getElementById('table-status');
@@ -597,14 +596,14 @@ let renderToken = 0;
 
 function renderTableBody() {
   if (!tableBodyEl) return;
-  const myToken = ++renderToken;   // отменяет предыдущий незавершённый рендер
+  const myToken = ++renderToken;
   tableBodyEl.innerHTML = '';
 
-  const CHUNK_ROWS = 40;           // ~1200 инпутов за кадр
+  const CHUNK_ROWS = 40;
   let r = 0;
 
   function step() {
-    if (myToken !== renderToken) return;   // нас сменил новый рендер — выходим
+    if (myToken !== renderToken) return;
 
     const frag = document.createDocumentFragment();
     const end = Math.min(r + CHUNK_ROWS, TABLE_ROWS);
@@ -660,7 +659,6 @@ if (tableBodyEl) {
     scheduleTableSave();
   });
 
-  // Досрочное сохранение при уходе из ячейки
   tableBodyEl.addEventListener('change', event => {
     const inp = event.target;
     if (!(inp instanceof HTMLInputElement)) return;
@@ -696,7 +694,6 @@ function buildTablePayload() {
 }
 
 function exportTableToFile() {
-  // на случай, если в буфере есть несохранённые правки — фиксируем
   if (tableSaveTimer) persistTable();
 
   const payload = buildTablePayload();
@@ -718,7 +715,6 @@ function exportTableToFile() {
 
 function extractRowsFromPayload(parsed) {
   if (!parsed) throw new Error('Пустой файл');
-  // принимаем как {data: [...]}, так и просто двумерный массив
   const raw = Array.isArray(parsed) ? parsed : parsed.data;
   if (!Array.isArray(raw)) throw new Error('Нет поля "data" с массивом строк');
   if (raw.length > TABLE_ROWS * 5) throw new Error('Слишком много строк');
@@ -756,7 +752,6 @@ if (tableImportBtn && tableImportFile) {
 
   tableImportFile.addEventListener('change', async event => {
     const file = event.target.files?.[0];
-    // сбрасываем input, чтобы повторный выбор того же файла снова триггерил change
     event.target.value = '';
     if (!file) return;
 
@@ -778,31 +773,115 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && tableSaveTimer) persistTable();
 });
 
+(async function initTable() {
+  renderTableHeader();
+  const record = await loadTableRecord();
+  tableData = normalizeTableRows(record && record.rows);
+  renderTableBody();
+  setTableStatus(record ? 'Загружено' : 'Пусто', !!record);
+})();
 
 /* ============================
-   SHA-256 ХЕШИРОВАНИЕ
+   SHA-256 (чистая реализация на JS)
    ============================ */
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+  0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+  0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+  0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+  0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+  0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]);
+
+function rotr(x, n) {
+  return ((x >>> n) | (x << (32 - n))) >>> 0;
+}
+
+function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const bitLen = bytes.length * 8;
+
+  const withOne = bytes.length + 1;
+  const totalLen = Math.ceil((withOne + 8) / 64) * 64;
+  const padded = new Uint8Array(totalLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+
+  const view = new DataView(padded.buffer);
+  view.setUint32(totalLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(totalLen - 4, bitLen >>> 0, false);
+
+  const H = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+  ]);
+  const W = new Uint32Array(64);
+
+  for (let off = 0; off < totalLen; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      W[i] = view.getUint32(off + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const w15 = W[i - 15];
+      const w2 = W[i - 2];
+      const s0 = (rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3)) >>> 0;
+      const s1 = (rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10)) >>> 0;
+      W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+    }
+
+    let a = H[0], b = H[1], c = H[2], d = H[3];
+    let e = H[4], f = H[5], g = H[6], h = H[7];
+
+    for (let i = 0; i < 64; i++) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + S1 + ch + SHA256_K[i] + W[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
+  }
+
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    out += H[i].toString(16).padStart(8, '0');
+  }
+  return out;
+}
+
+/* ----- UI хеширования ----- */
 const hashInputEl = document.getElementById('hash-input');
 const hashBtnEl = document.getElementById('hash-btn');
 const hashResultEl = document.getElementById('hash-result');
-
-function bytesToHex(buffer) {
-  return Array.from(new Uint8Array(buffer))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-async function sha256Hex(text) {
-  if (!window.crypto || !window.crypto.subtle) {
-    throw new Error(
-      'Web Crypto недоступен. Нужен HTTPS или http://localhost ' +
-      '(на file:// и http://<IP> браузер блокирует crypto.subtle).'
-    );
-  }
-  const data = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return bytesToHex(digest);
-}
 
 function showHashResult(text, isError) {
   if (!hashResultEl) return;
@@ -811,16 +890,15 @@ function showHashResult(text, isError) {
   hashResultEl.classList.toggle('error', !!isError);
 }
 
-async function handleHash() {
+function handleHash() {
   if (!hashInputEl) return;
-  const text = hashInputEl.value;   // без trim: хеш должен соответствовать ровно введённому
+  const text = hashInputEl.value;
   if (!text) {
     showHashResult('Введите текст', true);
     return;
   }
   try {
-    const hex = await sha256Hex(text);
-    showHashResult(hex, false);
+    showHashResult(sha256Hex(text), false);
   } catch (e) {
     console.warn('sha256:', e);
     showHashResult(e.message || String(e), true);
@@ -832,7 +910,6 @@ if (hashBtnEl) {
 }
 
 if (hashInputEl) {
-  // Enter в поле = нажатие кнопки
   hashInputEl.addEventListener('keydown', event => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -840,11 +917,3 @@ if (hashInputEl) {
     }
   });
 }
-
-(async function initTable() {
-  renderTableHeader();                       // шапка видна сразу
-  const record = await loadTableRecord();
-  tableData = normalizeTableRows(record && record.rows);
-  renderTableBody();
-  setTableStatus(record ? 'Загружено' : 'Пусто', !!record);
-})();
