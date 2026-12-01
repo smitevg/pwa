@@ -549,38 +549,19 @@ function setTableStatus(text, saved) {
   tableStatusEl.classList.toggle('saved', !!saved);
 }
 
-let decryptFailed = false;
-
 async function persistTable() {
   clearTimeout(tableSaveTimer);
   tableSaveTimer = null;
-
-  if (decryptFailed) {
-    setTableStatus('Заблокировано', false);
-    alert('Сохранение заблокировано: введите правильное мастер-значение в поле "hash-target" и перезагрузите страницу.');
-    return;
-  }
-
-  setTableStatus('Шифрование…', false);
-  let encrypted;
-  try {
-    encrypted = encryptTableData();
-  } catch (e) {
-    console.warn('encryptTableData:', e);
-    setTableStatus('Ошибка шифрования', false);
-    return;
-  }
-
   setTableStatus('Сохранение…', false);
+
   try {
     const db = await openTableDb();
     await new Promise((res, rej) => {
       const tx = db.transaction(TABLE_STORE, 'readwrite');
       tx.objectStore(TABLE_STORE).put({
         id: TABLE_KEY,
-        version: 2,
-        encrypted: true,
-        rows: encrypted,
+        version: 3,
+        rows: tableData,
         updatedAt: Date.now()
       });
       tx.oncomplete = () => res();
@@ -603,7 +584,7 @@ function renderTableHeader() {
   const thead = document.getElementById('data-thead');
   if (!thead) return;
   const tr = document.createElement('tr');
-  tr.appendChild(document.createElement('th')); // угол
+  tr.appendChild(document.createElement('th'));
   for (let c = 0; c < TABLE_COLS; c++) {
     const th = document.createElement('th');
     th.textContent = String(c + 1);
@@ -706,7 +687,7 @@ const tableImportFile = document.getElementById('table-import-file');
 function buildTablePayload() {
   return {
     app: 'notes-table',
-    version: 1,
+    version: 3,
     rows: TABLE_ROWS,
     cols: TABLE_COLS,
     exportedAt: new Date().toISOString(),
@@ -717,16 +698,7 @@ function buildTablePayload() {
 function exportTableToFile() {
   if (tableSaveTimer) persistTable();
 
-  const payload = {
-    app: 'notes-table',
-    version: 2,
-    encrypted: true,
-    rows: TABLE_ROWS,
-    cols: TABLE_COLS,
-    exportedAt: new Date().toISOString(),
-    data: encryptTableData()
-  };
-
+  const payload = buildTablePayload();
   const json = JSON.stringify(payload, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -766,8 +738,7 @@ async function importTableFromFile(file) {
     return false;
   }
 
-  // decryptTableData бросит исключение, если мастер-значение не подходит
-  tableData = decryptTableData(rawRows);
+  tableData = normalizeTableRows(rawRows);
   renderTable();
   await persistTable();
   setTableStatus('Импортировано', true);
@@ -807,24 +778,9 @@ document.addEventListener('visibilitychange', () => {
 (async function initTable() {
   renderTableHeader();
   const record = await loadTableRecord();
-
-  if (record && record.rows) {
-    try {
-      tableData = decryptTableData(record.rows);
-      setTableStatus('Загружено', true);
-    } catch (e) {
-      console.warn('decryptTableData:', e);
-      decryptFailed = true;
-      tableData = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
-      setTableStatus('Ошибка расшифровки', false);
-      alert(e.message);
-    }
-  } else {
-    tableData = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
-    setTableStatus('Пусто', false);
-  }
-
+  tableData = normalizeTableRows(record && record.rows);
   renderTableBody();
+  setTableStatus(record ? 'Загружено' : 'Пусто', !!record);
 })();
 
 /* ============================
@@ -928,6 +884,7 @@ function sha256Hex(text) {
    ШИФРОВАНИЕ ЯЧЕЕК ТАБЛИЦЫ
    ============================ */
 const ENC_MAGIC = new Uint8Array([0x4E, 0x54, 0x42, 0x01]); // "NTB" + версия 1
+const ENC_PREFIX = 'enc:';
 
 function getMasterKey() {
   const el = document.getElementById('hash-target');
@@ -942,7 +899,6 @@ function deriveKeyBytes(row, col) {
     h = sha256Hex(h);
     acc += h;
   }
-  // acc — 1280 hex-символов → 640 байт ключа
   const keyLen = acc.length / 2;
   const bytes = new Uint8Array(keyLen);
   for (let i = 0; i < keyLen; i++) {
@@ -977,14 +933,9 @@ function encryptCell(row, col, plaintext) {
   return bytesToBase64(buf);
 }
 
-function decryptCell(row, col, payload) {
-  if (!payload) return '';
-  // Старый формат: голая строка — считаем plaintext (миграция)
-  if (typeof payload === 'string') return payload;
-  if (typeof payload !== 'object' || typeof payload.d !== 'string') return '';
-
+function decryptCell(row, col, b64Payload) {
   const key = deriveKeyBytes(row, col);
-  const cipher = base64ToBytes(payload.d);
+  const cipher = base64ToBytes(b64Payload);
   const buf = new Uint8Array(cipher.length);
   for (let i = 0; i < cipher.length; i++) {
     buf[i] = cipher[i] ^ key[i % key.length];
@@ -1000,55 +951,80 @@ function decryptCell(row, col, payload) {
   return new TextDecoder().decode(buf.subarray(ENC_MAGIC.length));
 }
 
-function encryptTableData() {
-  const out = [];
+function encryptAllCells() {
+  if (!getMasterKey()) {
+    alert('Введите мастер-значение в поле "hash-target".');
+    return;
+  }
+
+  let count = 0;
   for (let r = 0; r < TABLE_ROWS; r++) {
-    const row = [];
     for (let c = 0; c < TABLE_COLS; c++) {
       const v = tableData[r][c];
-      row.push(v === '' ? '' : { e: 1, d: encryptCell(r, c, v) });
+      if (!v || v.startsWith(ENC_PREFIX)) continue;
+      tableData[r][c] = ENC_PREFIX + encryptCell(r, c, v);
+      count++;
     }
-    out.push(row);
   }
-  return out;
+
+  renderTableBody();
+  scheduleTableSave();
+  setTableStatus(`Зашифровано: ${count}`, true);
 }
 
-function decryptTableData(rows) {
-  const result = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
-  if (!Array.isArray(rows)) return result;
+function decryptAllCells() {
+  if (!getMasterKey()) {
+    alert('Введите мастер-значение в поле "hash-target".');
+    return;
+  }
 
-  const errors = [];
+  let ok = 0;
+  let firstError = null;
+  let totalErrors = 0;
+
   for (let r = 0; r < TABLE_ROWS; r++) {
-    const src = rows[r];
-    if (!Array.isArray(src)) continue;
     for (let c = 0; c < TABLE_COLS; c++) {
-      const v = src[c];
-      if (v == null || v === '') {
-        result[r][c] = '';
-        continue;
-      }
+      const v = tableData[r][c];
+      if (!v || !v.startsWith(ENC_PREFIX)) continue;
       try {
-        result[r][c] = decryptCell(r, c, v);
+        tableData[r][c] = decryptCell(r, c, v.slice(ENC_PREFIX.length));
+        ok++;
       } catch (e) {
-        errors.push({ r, c, message: e.message });
+        if (!firstError) firstError = e;
+        totalErrors++;
       }
     }
   }
 
-  if (errors.length) {
-    throw new Error(errors[0].message + ` (всего ошибок: ${errors.length})`);
+  renderTableBody();
+  scheduleTableSave();
+
+  if (totalErrors) {
+    alert(
+      `Не удалось расшифровать ${totalErrors} ячеек.\n` +
+      firstError.message
+    );
+    setTableStatus(`Ошибок: ${totalErrors}`, false);
+  } else {
+    setTableStatus(`Расшифровано: ${ok}`, true);
   }
-  return result;
 }
 
-/* ----- UI хеширования ----- */
+document.getElementById('table-encrypt')
+  ?.addEventListener('click', encryptAllCells);
+
+document.getElementById('table-decrypt')
+  ?.addEventListener('click', decryptAllCells);
+
+/* ============================
+   SHA-256 ХЕШИРОВАНИЕ (UI)
+   ============================ */
 const hashInputEl = document.getElementById('hash-input');
 const hashBtnEl = document.getElementById('hash-btn');
 const hashResultEl = document.getElementById('hash-result');
 
-let hashSourceInput = hashInputEl;   // по умолчанию — поле хеша
+let hashSourceInput = hashInputEl;
 
-// Запоминаем последний сфокусированный input: поле хеша или ячейку таблицы
 document.addEventListener('focusin', event => {
   const el = event.target;
   if (!(el instanceof HTMLInputElement)) return;
@@ -1056,7 +1032,7 @@ document.addEventListener('focusin', event => {
   if (el === hashInputEl) {
     hashSourceInput = hashInputEl;
   } else if (el.dataset && el.dataset.r !== undefined && el.dataset.c !== undefined) {
-    hashSourceInput = el;            // это ячейка таблицы
+    hashSourceInput = el;
   }
 });
 
@@ -1082,12 +1058,8 @@ function handleHash() {
 
   try {
     const hash = sha256Hex(text);
-
-    // Записываем хеш обратно в исходное поле/ячейку
     source.value = hash;
 
-    // Для ячеек таблицы: уведомляем делегированный обработчик,
-    // чтобы tableData обновился и запустилось сохранение в IndexedDB
     if (source.dataset && source.dataset.r !== undefined) {
       source.dispatchEvent(new Event('input', { bubbles: true }));
     }

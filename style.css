@@ -255,3 +255,11 @@ li {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13px;
 }
+
+#table-encrypt {
+  background: #9333ea;
+}
+
+#table-decrypt {
+  background: #0891b2;
+}
