@@ -98,3 +98,16 @@ li {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+#five-timer .timer-value {
+  color: #059669;
+}
+
+#five-timer-stop {
+  background: #d97706;
+}
+
+#five-timer-stop[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

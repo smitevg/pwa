@@ -339,12 +339,10 @@ timerEl.textContent = format(WORK_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     saveTimerStateToDB();
-  } else if (running) {
-    syncTimer();
-  }
-  // НОВОЕ: мини-таймер пересчитываем независимо
-  if (!document.hidden && miniRunning) {
-    miniSync();
+  } else {
+    if (running) syncTimer();
+    oneMinTimer.sync();
+    fiveMinTimer.sync();
   }
 });
 
@@ -386,91 +384,105 @@ if ('serviceWorker' in navigator) {
 }
 
 /* ============================
-   ОТДЕЛЬНЫЙ ТАЙМЕР НА 1 МИНУТУ
+   ПОВТОРЯЮЩИЕСЯ ТАЙМЕРЫ (1 мин и 5 мин)
    ============================ */
-const MINI_MS = 60 * 1000;
 
-const miniValueEl = document.getElementById('mini-timer-value');
-const miniStartBtn = document.getElementById('mini-timer-start');
-const miniStopBtn = document.getElementById('mini-timer-stop');
+function createRepeatingTimer({ valueEl, startBtn, stopBtn, durationMs, label, tag }) {
+  let targetTime = 0;
+  let running = false;
+  let intervalId = null;
 
-let miniTargetTime = 0;   // timestamp окончания
-let miniRunning = false;
-let miniIntervalId = null;
+  function sync() {
+    if (!running) return;
 
-function miniSync() {
-  if (!miniRunning) return;
+    const remaining = targetTime - Date.now();
 
-  const remaining = miniTargetTime - Date.now();
+    if (remaining <= 0) {
+      beep(2);
+      vibrate(2);
+      showNotification();
 
-  if (remaining <= 0) {
-    beep(2);
-    vibrate(2);
-    miniShowNotification();
-
-    // Завершаем без сброса на 01:00 — оставляем 00:00 как индикатор
-    miniRunning = false;
-    if (miniIntervalId) {
-      clearInterval(miniIntervalId);
-      miniIntervalId = null;
+      // Перезапуск без остановки: сдвигаем targetTime вперёд.
+      // Пропускаем все «просроченные» интервалы, пока страница была в фоне.
+      targetTime += durationMs;
+      while (targetTime - Date.now() <= 0) {
+        targetTime += durationMs;
+      }
     }
-    miniTargetTime = 0;
-    miniStartBtn.disabled = false;
-    miniStopBtn.disabled = true;
-    miniValueEl.textContent = '00:00';
-    return;
+
+    valueEl.textContent = format(Math.max(0, targetTime - Date.now()));
   }
 
-  miniValueEl.textContent = format(remaining);
-}
-
-function miniStart() {
-  if (miniRunning) return;
-  vibrate(1);
-  beep(1);
-
-  miniRunning = true;
-  miniStartBtn.disabled = true;
-  miniStopBtn.disabled = false;
-  miniTargetTime = Date.now() + MINI_MS;
-  miniValueEl.textContent = format(MINI_MS);
-  miniIntervalId = setInterval(miniSync, 250);
-}
-
-function miniStop() {
-  if (!miniRunning) return;
-  miniRunning = false;
-  if (miniIntervalId) {
-    clearInterval(miniIntervalId);
-    miniIntervalId = null;
-  }
-  miniTargetTime = 0;
-  miniStartBtn.disabled = false;
-  miniStopBtn.disabled = true;
-  miniValueEl.textContent = format(MINI_MS);
-}
-
-async function miniShowNotification() {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  try {
-    if (navigator.serviceWorker) {
-      const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification('1 минута истекла', {
-        body: 'Мини-таймер завершён.',
-        icon: './icon-192.png',
-        badge: './icon-192.png',
-        tag: 'mini-timer',
-        renotify: true,
-        data: { url: reg.scope }
-      });
-    } else {
-      new Notification('1 минута истекла', { body: 'Мини-таймер завершён.' });
+  async function showNotification() {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const title = `${label}: время истекло`;
+      const body = `Таймер «${label}» перезапущен.`;
+      if (navigator.serviceWorker) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification(title, {
+          body,
+          icon: './icon-192.png',
+          badge: './icon-192.png',
+          tag,
+          renotify: true,
+          data: { url: reg.scope }
+        });
+      } else {
+        new Notification(title, { body, tag });
+      }
+    } catch (e) {
+      console.warn('repeating timer notification:', e);
     }
-  } catch (e) {
-    console.warn('miniShowNotification:', e);
   }
+
+  function start() {
+    if (running) return;
+    vibrate(1);
+    beep(1);
+
+    running = true;
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    targetTime = Date.now() + durationMs;
+    valueEl.textContent = format(durationMs);
+    intervalId = setInterval(sync, 250);
+  }
+
+  function stop() {
+    if (!running) return;
+    running = false;
+    if (intervalId) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+    targetTime = 0;
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    valueEl.textContent = format(durationMs);
+  }
+
+  startBtn.addEventListener('click', start);
+  stopBtn.addEventListener('click', stop);
+  valueEl.textContent = format(durationMs);
+
+  return { start, stop, sync, isRunning: () => running };
 }
 
-miniStartBtn.addEventListener('click', miniStart);
-miniStopBtn.addEventListener('click', miniStop);
-miniValueEl.textContent = format(MINI_MS);
+const oneMinTimer = createRepeatingTimer({
+  valueEl: document.getElementById('mini-timer-value'),
+  startBtn: document.getElementById('mini-timer-start'),
+  stopBtn: document.getElementById('mini-timer-stop'),
+  durationMs: 60 * 1000,
+  label: '1 минута',
+  tag: 'mini-timer'
+});
+
+const fiveMinTimer = createRepeatingTimer({
+  valueEl: document.getElementById('five-timer-value'),
+  startBtn: document.getElementById('five-timer-start'),
+  stopBtn: document.getElementById('five-timer-stop'),
+  durationMs: 5 * 60 * 1000,
+  label: '5 минут',
+  tag: 'five-timer'
+});
