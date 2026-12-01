@@ -84,3 +84,17 @@ li {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+.mini-timer .timer-value {
+  font-size: 32px;
+  color: #d97706;
+}
+
+#mini-timer-stop {
+  background: #d97706;
+}
+
+#mini-timer-stop[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

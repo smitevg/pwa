@@ -338,12 +338,13 @@ timerEl.textContent = format(WORK_MS);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    // Уходим с экрана — сохраняем состояние для Service Worker'а
     saveTimerStateToDB();
   } else if (running) {
-    // Вернулись — пересчитываем. Если время вышло, syncTimer переключит
-    // отрезок и покажет уведомление
     syncTimer();
+  }
+  // НОВОЕ: мини-таймер пересчитываем независимо
+  if (!document.hidden && miniRunning) {
+    miniSync();
   }
 });
 
@@ -383,3 +384,93 @@ if ('serviceWorker' in navigator) {
     .then(() => initBackgroundFeatures())
     .catch(err => console.error('SW register:', err));
 }
+
+/* ============================
+   ОТДЕЛЬНЫЙ ТАЙМЕР НА 1 МИНУТУ
+   ============================ */
+const MINI_MS = 60 * 1000;
+
+const miniValueEl = document.getElementById('mini-timer-value');
+const miniStartBtn = document.getElementById('mini-timer-start');
+const miniStopBtn = document.getElementById('mini-timer-stop');
+
+let miniTargetTime = 0;   // timestamp окончания
+let miniRunning = false;
+let miniIntervalId = null;
+
+function miniSync() {
+  if (!miniRunning) return;
+
+  const remaining = miniTargetTime - Date.now();
+
+  if (remaining <= 0) {
+    beep(2);
+    vibrate(2);
+    miniShowNotification();
+
+    // Завершаем без сброса на 01:00 — оставляем 00:00 как индикатор
+    miniRunning = false;
+    if (miniIntervalId) {
+      clearInterval(miniIntervalId);
+      miniIntervalId = null;
+    }
+    miniTargetTime = 0;
+    miniStartBtn.disabled = false;
+    miniStopBtn.disabled = true;
+    miniValueEl.textContent = '00:00';
+    return;
+  }
+
+  miniValueEl.textContent = format(remaining);
+}
+
+function miniStart() {
+  if (miniRunning) return;
+  vibrate(1);
+  beep(1);
+
+  miniRunning = true;
+  miniStartBtn.disabled = true;
+  miniStopBtn.disabled = false;
+  miniTargetTime = Date.now() + MINI_MS;
+  miniValueEl.textContent = format(MINI_MS);
+  miniIntervalId = setInterval(miniSync, 250);
+}
+
+function miniStop() {
+  if (!miniRunning) return;
+  miniRunning = false;
+  if (miniIntervalId) {
+    clearInterval(miniIntervalId);
+    miniIntervalId = null;
+  }
+  miniTargetTime = 0;
+  miniStartBtn.disabled = false;
+  miniStopBtn.disabled = true;
+  miniValueEl.textContent = format(MINI_MS);
+}
+
+async function miniShowNotification() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    if (navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification('1 минута истекла', {
+        body: 'Мини-таймер завершён.',
+        icon: './icon-192.png',
+        badge: './icon-192.png',
+        tag: 'mini-timer',
+        renotify: true,
+        data: { url: reg.scope }
+      });
+    } else {
+      new Notification('1 минута истекла', { body: 'Мини-таймер завершён.' });
+    }
+  } catch (e) {
+    console.warn('miniShowNotification:', e);
+  }
+}
+
+miniStartBtn.addEventListener('click', miniStart);
+miniStopBtn.addEventListener('click', miniStop);
+miniValueEl.textContent = format(MINI_MS);
