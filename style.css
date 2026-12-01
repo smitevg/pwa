@@ -245,3 +245,13 @@ li {
   border-color: #fecaca;
   background: #fef2f2;
 }
+
+.hash-target-panel {
+  margin: 16px 0 8px;
+}
+
+.hash-target-panel input {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
