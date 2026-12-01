@@ -49,6 +49,11 @@
     </div>
     <div id="hash-result" class="hash-result" hidden></div>
 
+    <div class="hash-target-panel">
+      <input id="hash-target" type="password"
+             placeholder="Мастер-значение для шифрования таблицы">
+    </div>
+
     <section class="table-section">
       <h2>
         Таблица 30 × 2000
@@ -61,11 +66,13 @@
         </table>
       </div>
       <div class="table-controls">
+        <button id="table-encrypt" type="button">Зашифровать</button>
+        <button id="table-decrypt" type="button">Расшифровать</button>
         <button id="table-export" type="button">Экспорт</button>
         <button id="table-import" type="button">Импорт</button>
         <button id="table-clear" type="button">Очистить</button>
         <input id="table-import-file" type="file"
-              accept=".json,application/json" hidden>
+               accept=".json,application/json" hidden>
       </div>
     </section>
   </main>
