@@ -199,7 +199,7 @@ li {
   font: inherit;
   background: transparent;
   outline: none;
-  white-space: nowrap;
+  white-space: normal;
   text-overflow: clip;
 }
 
