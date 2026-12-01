@@ -215,3 +215,33 @@ li {
   font-size: 13px;
   background: #6b7280;
 }
+
+.hash-panel {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+
+.hash-panel input {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+.hash-result {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: #374151;
+  user-select: all;
+}
+
+.hash-result.error {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fef2f2;
+}

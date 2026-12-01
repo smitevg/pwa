@@ -779,7 +779,67 @@ document.addEventListener('visibilitychange', () => {
 });
 
 
+/* ============================
+   SHA-256 ХЕШИРОВАНИЕ
+   ============================ */
+const hashInputEl = document.getElementById('hash-input');
+const hashBtnEl = document.getElementById('hash-btn');
+const hashResultEl = document.getElementById('hash-result');
 
+function bytesToHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function sha256Hex(text) {
+  if (!window.crypto || !window.crypto.subtle) {
+    throw new Error(
+      'Web Crypto недоступен. Нужен HTTPS или http://localhost ' +
+      '(на file:// и http://<IP> браузер блокирует crypto.subtle).'
+    );
+  }
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(digest);
+}
+
+function showHashResult(text, isError) {
+  if (!hashResultEl) return;
+  hashResultEl.hidden = false;
+  hashResultEl.textContent = text;
+  hashResultEl.classList.toggle('error', !!isError);
+}
+
+async function handleHash() {
+  if (!hashInputEl) return;
+  const text = hashInputEl.value;   // без trim: хеш должен соответствовать ровно введённому
+  if (!text) {
+    showHashResult('Введите текст', true);
+    return;
+  }
+  try {
+    const hex = await sha256Hex(text);
+    showHashResult(hex, false);
+  } catch (e) {
+    console.warn('sha256:', e);
+    showHashResult(e.message || String(e), true);
+  }
+}
+
+if (hashBtnEl) {
+  hashBtnEl.addEventListener('click', handleHash);
+}
+
+if (hashInputEl) {
+  // Enter в поле = нажатие кнопки
+  hashInputEl.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      handleHash();
+    }
+  });
+}
 
 (async function initTable() {
   renderTableHeader();                       // шапка видна сразу
