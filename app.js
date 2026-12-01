@@ -492,8 +492,7 @@ const fiveMinTimer = createRepeatingTimer({
 const TABLE_DB = 'notes-table-db';
 const TABLE_STORE = 'table';
 const TABLE_KEY = 'main';
-const TABLE_ROWS = 300;
-const TABLE_COLS = 10;
+
 
 const tableBodyEl = document.getElementById('data-tbody');
 const tableStatusEl = document.getElementById('table-status');
