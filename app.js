@@ -883,6 +883,20 @@ const hashInputEl = document.getElementById('hash-input');
 const hashBtnEl = document.getElementById('hash-btn');
 const hashResultEl = document.getElementById('hash-result');
 
+let hashSourceInput = hashInputEl;   // по умолчанию — поле хеша
+
+// Запоминаем последний сфокусированный input: поле хеша или ячейку таблицы
+document.addEventListener('focusin', event => {
+  const el = event.target;
+  if (!(el instanceof HTMLInputElement)) return;
+
+  if (el === hashInputEl) {
+    hashSourceInput = hashInputEl;
+  } else if (el.dataset && el.dataset.r !== undefined && el.dataset.c !== undefined) {
+    hashSourceInput = el;            // это ячейка таблицы
+  }
+});
+
 function showHashResult(text, isError) {
   if (!hashResultEl) return;
   hashResultEl.hidden = false;
@@ -891,14 +905,32 @@ function showHashResult(text, isError) {
 }
 
 function handleHash() {
-  if (!hashInputEl) return;
-  const text = hashInputEl.value;
-  if (!text) {
-    showHashResult('Введите текст', true);
+  const source = hashSourceInput;
+  if (!source) {
+    showHashResult('Кликните в поле или ячейку и введите текст', true);
     return;
   }
+
+  const text = source.value;
+  if (!text) {
+    showHashResult('Поле пустое', true);
+    return;
+  }
+
   try {
-    showHashResult(sha256Hex(text), false);
+    const hash = sha256Hex(text);
+
+    // Записываем хеш обратно в исходное поле/ячейку
+    source.value = hash;
+
+    // Для ячеек таблицы: уведомляем делегированный обработчик,
+    // чтобы tableData обновился и запустилось сохранение в IndexedDB
+    if (source.dataset && source.dataset.r !== undefined) {
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    const label = source === hashInputEl ? 'поле хеша' : 'ячейку';
+    showHashResult(`SHA-256 записан в ${label}`, false);
   } catch (e) {
     console.warn('sha256:', e);
     showHashResult(e.message || String(e), true);
