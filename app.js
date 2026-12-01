@@ -1,117 +1,385 @@
-// --- ИНТЕГРАЦИЯ С УВЕДОМЛЕНИЯМИ И ФОНОВОЙ СИНХРОНИЗАЦИЕЙ ---
+/* ============================
+   ЗАМЕТКИ (IndexedDB)
+   ============================ */
+const DB_NAME = 'notes-db';
+const STORE_NAME = 'notes';
 
-// 1. Запрос разрешения на уведомления
-async function requestNotificationPermission() {
-  if (!('Notification' in window)) {
-    console.warn('Браузер не поддерживает уведомления');
-    return false;
-  }
-  if (Notification.permission === 'granted') return true;
-  if (Notification.permission === 'denied') {
-    console.warn('Пользователь запретил уведомления');
-    return false;
-  }
-  const permission = await Notification.requestPermission();
-  return permission === 'granted';
-}
-
-// 2. Сохранение состояния таймера в IndexedDB для Service Worker'а
-async function saveTimerStateToDB() {
-  if (!running) return; // Сохраняем только если таймер запущен
-
-  try {
-    const db = await openDb(); // Используем вашу существующую функцию openDb
-    const transaction = db.transaction(STORE_NAME, 'readwrite'); // Используем хранилище заметок
-    const store = transaction.objectStore(STORE_NAME);
-
-    // Создаём или обновляем специальную запись для состояния таймера
-    // Используем фиксированный ключ 'currentTimer', чтобы всегда перезаписывать её
-    // Но в вашей БД keyPath = 'id' с autoIncrement, поэтому нужно использовать put с id
-    // Проще создать отдельное хранилище, но для минимальных изменений используем существующее
-    // Добавим поле type: 'timerState'
-    const state = {
-      id: 'currentTimer', // Фиксированный ID для перезаписи
-      type: 'timerState',
-      targetTime: targetTime,
-      isWork: isWork,
-      updatedAt: Date.now()
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const store = db.createObjectStore(STORE_NAME, {
+          keyPath: 'id',
+          autoIncrement: true
+        });
+        store.createIndex('createdAt', 'createdAt');
+      }
     };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
 
-    store.put(state); // put перезапишет запись с тем же id
+async function addNote(text) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const req = tx.objectStore(STORE_NAME).add({ text, createdAt: Date.now() });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
 
-    return new Promise((resolve, reject) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-    });
-  } catch (error) {
-    console.error('Ошибка сохранения состояния таймера в БД:', error);
+async function getNotes() {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).index('createdAt').getAll();
+    req.onsuccess = () => resolve(req.result.reverse());
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function deleteNote(id) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const req = tx.objectStore(STORE_NAME).delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+const form = document.getElementById('note-form');
+const input = document.getElementById('note-input');
+const list = document.getElementById('notes');
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+async function renderNotes() {
+  const notes = await getNotes();
+  list.innerHTML = '';
+  notes.forEach(note => {
+    const li = document.createElement('li');
+    li.innerHTML = `
+      <span>${escapeHtml(note.text)}</span>
+      <button data-id="${note.id}">Удалить</button>
+    `;
+    list.appendChild(li);
+  });
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  await addNote(text);
+  input.value = '';
+  await renderNotes();
+});
+
+list.addEventListener('click', async event => {
+  const btn = event.target.closest('button[data-id]');
+  if (!btn) return;
+  await deleteNote(Number(btn.dataset.id));
+  await renderNotes();
+});
+
+renderNotes();
+
+/* ============================
+   ТАЙМЕР ПОМОДОРА
+   ============================ */
+const WORK_MS = 25 * 60 * 1000;
+const BREAK_MS = 5 * 60 * 1000;
+
+const timerEl = document.getElementById('timer-value');
+const startBtn = document.getElementById('timer-start');
+const stopBtn = document.getElementById('timer-stop');
+
+let targetTime = 0;      // timestamp окончания текущего отрезка
+let isWork = true;
+let running = false;
+let intervalId = null;
+
+function beep(times = 1) {
+  for (let i = 0; i < times; i++) {
+    setTimeout(() => {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.3, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.4);
+      } catch (e) {}
+    }, i * 500);
   }
 }
 
-// 3. Регистрация периодической фоновой задачи
-async function registerPeriodicSync() {
-  if (!('serviceWorker' in navigator) || !('PeriodicSyncManager' in window)) {
-    console.log('Periodic Background Sync не поддерживается');
-    return;
+function vibrate(times = 1) {
+  if (!('vibrate' in navigator)) return;
+  try {
+    const pattern = [];
+    for (let i = 0; i < times; i++) pattern.push(120, 80);
+    navigator.vibrate(pattern);
+  } catch (e) {}
+}
+
+function format(ms) {
+  const m = Math.floor(ms / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/* ----- Состояние таймера в отдельной БД (для SW) ----- */
+const TIMER_DB = 'notes-timer-db';
+const TIMER_STORE = 'state';
+const TIMER_KEY = 'current';
+
+function openTimerDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(TIMER_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(TIMER_STORE)) {
+        db.createObjectStore(TIMER_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveTimerStateToDB() {
+  if (!running) return;
+  try {
+    const db = await openTimerDb();
+    const tx = db.transaction(TIMER_STORE, 'readwrite');
+    tx.objectStore(TIMER_STORE).put({
+      id: TIMER_KEY,
+      targetTime,
+      isWork,
+      updatedAt: Date.now()
+    });
+    await new Promise((res, rej) => {
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) {
+    console.warn('saveTimerStateToDB:', e);
   }
+}
+
+async function clearTimerStateInDB() {
+  try {
+    const db = await openTimerDb();
+    const tx = db.transaction(TIMER_STORE, 'readwrite');
+    tx.objectStore(TIMER_STORE).delete(TIMER_KEY);
+    await new Promise((res, rej) => {
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) {}
+}
+
+/* ----- Уведомления ----- */
+async function showTimerNotification() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+  const title = isWork ? 'Перерыв закончен!' : 'Работа завершена!';
+  const body = isWork
+    ? 'Возвращайтесь к работе на 25 минут.'
+    : 'Пора сделать перерыв на 5 минут.';
 
   try {
-    const registration = await navigator.serviceWorker.ready;
-    
-    // Проверяем разрешение (опционально)
-    const permission = await navigator.permissions.query({ name: 'periodic-background-sync' });
-    if (permission.state === 'denied') {
-      console.log('Разрешение на фоновую синхронизацию не получено');
-      return;
+    if (navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(title, {
+        body,
+        icon: './icon-192.png',
+        badge: './icon-192.png',
+        tag: 'pomodoro-timer',
+        renotify: true,
+        data: { url: reg.scope }
+      });
+    } else {
+      new Notification(title, {
+        body,
+        icon: './icon-192.png',
+        tag: 'pomodoro-timer'
+      });
     }
+  } catch (e) {
+    console.warn('showTimerNotification:', e);
+  }
+}
 
-    // Регистрируем задачу. Браузер будет решать, когда её выполнять.
-    // Устанавливаем минимальный интервал в 15 минут, так как меньший
-    // большинство браузеров всё равно игнорируют.
-    await registration.periodicSync.register('pomodoro-check', {
-      minInterval: 15 * 60 * 1000 // 15 минут в миллисекундах
+async function cancelScheduledNotifications() {
+  if (!navigator.serviceWorker) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const notifications = await reg.getNotifications({ tag: 'pomodoro-timer' });
+    notifications.forEach(n => n.close());
+  } catch (e) {}
+}
+
+/* ----- showTrigger (экспериментальный API, feature-detected) ----- */
+async function scheduleTriggerNotification(triggerTime) {
+  if (typeof TimestampTrigger === 'undefined') return false;
+  if (!('showTrigger' in Notification.prototype)) return false;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const wasWork = isWork;
+    const trigger = new TimestampTrigger(triggerTime);
+    const title = wasWork ? 'Работа завершена!' : 'Перерыв закончен!';
+    const body = wasWork
+      ? 'Пора сделать перерыв на 5 минут.'
+      : 'Возвращайтесь к работе на 25 минут.';
+
+    await reg.showNotification(title, {
+      body,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+      tag: 'pomodoro-timer',
+      showTrigger: trigger,
+      data: { url: reg.scope }
     });
-    console.log('Periodic Background Sync зарегистрирован (интервал ~15 мин)');
-  } catch (error) {
-    console.error('Ошибка регистрации Periodic Background Sync:', error);
+    return true;
+  } catch (e) {
+    console.warn('scheduleTriggerNotification:', e);
+    return false;
   }
 }
 
-// 4. Инициализация: запрос разрешений и регистрация
-async function initBackgroundFeatures() {
-  const hasPermission = await requestNotificationPermission();
-  if (hasPermission) {
-    await registerPeriodicSync();
+/* ----- Основной цикл ----- */
+function syncTimer() {
+  if (!running) return;
+
+  const now = Date.now();
+  let remaining = targetTime - now;
+  let didTransition = false;
+
+  // Пересчитываем по реальным часам: переключение отрезков могло случиться,
+  // пока экран был выключен
+  while (remaining <= 0) {
+    beep(isWork ? 2 : 1);
+    vibrate(isWork ? 2 : 1);
+    isWork = !isWork;
+    targetTime = targetTime + (isWork ? WORK_MS : BREAK_MS);
+    remaining = targetTime - now;
+    didTransition = true;
   }
+
+  if (didTransition) {
+    saveTimerStateToDB();
+    showTimerNotification();
+    scheduleTriggerNotification(targetTime);
+  }
+
+  timerEl.textContent = format(remaining);
 }
 
-// 5. Сохранение состояния при скрытии страницы (важно!)
+function start() {
+  if (running) return;
+  vibrate(1);
+  beep(1);
+
+  running = true;
+  startBtn.disabled = true;
+  stopBtn.disabled = false;
+
+  if (targetTime === 0 || targetTime <= Date.now()) {
+    targetTime = Date.now() + (isWork ? WORK_MS : BREAK_MS);
+  }
+
+  saveTimerStateToDB();
+  scheduleTriggerNotification(targetTime);
+  syncTimer();
+  intervalId = setInterval(syncTimer, 250);
+}
+
+function stop() {
+  if (!running) return;
+  running = false;
+  clearInterval(intervalId);
+  intervalId = null;
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+
+  targetTime = 0;
+  isWork = true;
+  timerEl.textContent = format(WORK_MS);
+
+  clearTimerStateInDB();
+  cancelScheduledNotifications();
+}
+
+startBtn.addEventListener('click', start);
+stopBtn.addEventListener('click', stop);
+
+timerEl.textContent = format(WORK_MS);
+
+/* ============================
+   ВИДИМОСТЬ / УВЕДОМЛЕНИЯ / ФОН
+   ============================ */
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    // Когда пользователь уходит с сайта/выключает экран, сохраняем состояние таймера
+    // Уходим с экрана — сохраняем состояние для Service Worker'а
     saveTimerStateToDB();
-  } else {
-    // При возвращении можно проверить, не пора ли показать уведомление,
-    // если SW по какой-то причине не сработал.
-    // Но наша основная функция syncTimer уже обновит UI.
+  } else if (running) {
+    // Вернулись — пересчитываем. Если время вышло, syncTimer переключит
+    // отрезок и покажет уведомление
+    syncTimer();
   }
 });
 
-// 6. Запускаем инициализацию
-initBackgroundFeatures();
+async function requestNotificationPermission() {
+  if (!('Notification' in window)) return false;
+  if (Notification.permission === 'granted') return true;
+  if (Notification.permission === 'denied') return false;
+  return (await Notification.requestPermission()) === 'granted';
+}
 
-// Опционально: можно также показывать уведомление из основного потока,
-// если страница активна, но для этого лучше использовать SW.
-// Пример (не обязательно):
-/*
-function showNotificationFromPage(title, body) {
-  if (navigator.serviceWorker.controller) {
-    navigator.serviceWorker.controller.postMessage({
-      type: 'SHOW_NOTIFICATION',
-      payload: { title, body, icon: './icon-192.png' }
+async function registerPeriodicSync() {
+  if (!('serviceWorker' in navigator) || !('PeriodicSyncManager' in window)) return;
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+
+    try {
+      const perm = await navigator.permissions.query({ name: 'periodic-background-sync' });
+      if (perm.state === 'denied') return;
+    } catch (_) {}
+
+    await reg.periodicSync.register('pomodoro-check', {
+      minInterval: 15 * 60 * 1000
     });
-  } else if (Notification.permission === 'granted') {
-    new Notification(title, { body: body, icon: './icon-192.png' });
+  } catch (e) {
+    console.warn('PeriodicSync:', e);
   }
 }
-*/
+
+async function initBackgroundFeatures() {
+  const ok = await requestNotificationPermission();
+  if (ok) await registerPeriodicSync();
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js')
+    .then(() => initBackgroundFeatures())
+    .catch(err => console.error('SW register:', err));
+}
