@@ -189,14 +189,18 @@ li {
 }
 
 #data-table td input {
-  width: 100%;
-  min-width: 60px;
+  field-sizing: content;   /* авторазмер по содержимому */
+  min-width: 80px;         /* пустая ячейка не «схлопывается» */
+  max-width: none;
+  width: auto;             /* перебиваем прежний width: 100% */
   border: 0;
   border-radius: 0;
   padding: 6px 8px;
   font: inherit;
   background: transparent;
   outline: none;
+  white-space: nowrap;
+  text-overflow: clip;
 }
 
 #data-table td input:focus {
