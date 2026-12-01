@@ -111,3 +111,107 @@ li {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* ---------- Таблица ---------- */
+.table-section {
+  margin-top: 24px;
+}
+
+.table-section h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.table-status {
+  font-size: 12px;
+  font-weight: normal;
+  color: #6b7280;
+}
+
+.table-status.saved {
+  color: #059669;
+}
+
+.table-wrap {
+  max-height: 480px;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  -webkit-overflow-scrolling: touch;
+}
+
+#data-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+#data-table th,
+#data-table td {
+  border: 1px solid #e5e7eb;
+  padding: 0;
+}
+
+#data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f3f4f6;
+  padding: 6px 4px;
+  font-weight: 600;
+  font-size: 12px;
+  min-width: 60px;
+}
+
+#data-table thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: #e5e7eb;
+  min-width: 34px;
+}
+
+#data-table tbody td.row-num {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #f9fafb;
+  color: #6b7280;
+  text-align: center;
+  font-size: 11px;
+  padding: 4px 6px;
+  min-width: 34px;
+}
+
+#data-table td input {
+  width: 100%;
+  min-width: 60px;
+  border: 0;
+  border-radius: 0;
+  padding: 6px 8px;
+  font: inherit;
+  background: transparent;
+  outline: none;
+}
+
+#data-table td input:focus {
+  background: #eff6ff;
+  box-shadow: inset 0 0 0 2px #2563eb;
+}
+
+.table-controls {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.table-controls button {
+  padding: 8px 14px;
+  font-size: 13px;
+  background: #6b7280;
+}

@@ -10,7 +10,7 @@
 <body>
 
   <main>
-    <h1>Мои заметки v0.2</h1>
+    <h1>Мои заметки v0.3</h1>
 
     <div id="timer" class="timer">
       <span id="timer-value">25:00</span>
@@ -27,7 +27,7 @@
         <button id="mini-timer-stop" type="button" disabled>Стоп</button>
       </div>
     </div>
-    
+
     <div id="five-timer" class="timer mini-timer five-timer">
       <span id="five-timer-value" class="timer-value">05:00</span>
       <div class="timer-controls">
@@ -42,6 +42,28 @@
     </form>
 
     <ul id="notes"></ul>
+
+    <section class="table-section">
+      <h2>
+        Таблица 10 × 300
+        <span id="table-status" class="table-status">…</span>
+      </h2>
+      <div class="table-wrap">
+        <table id="data-table">
+          <thead>
+            <tr>
+              <th></th>
+              <th>1</th><th>2</th><th>3</th><th>4</th><th>5</th>
+              <th>6</th><th>7</th><th>8</th><th>9</th><th>10</th>
+            </tr>
+          </thead>
+          <tbody id="data-tbody"></tbody>
+        </table>
+      </div>
+      <div class="table-controls">
+        <button id="table-clear" type="button">Очистить таблицу</button>
+      </div>
+    </section>
   </main>
 
   <script src="app.js"></script>

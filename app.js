@@ -103,7 +103,7 @@ const timerEl = document.getElementById('timer-value');
 const startBtn = document.getElementById('timer-start');
 const stopBtn = document.getElementById('timer-stop');
 
-let targetTime = 0;      // timestamp окончания текущего отрезка
+let targetTime = 0;
 let isWork = true;
 let running = false;
 let intervalId = null;
@@ -234,7 +234,7 @@ async function cancelScheduledNotifications() {
   } catch (e) {}
 }
 
-/* ----- showTrigger (экспериментальный API, feature-detected) ----- */
+/* ----- showTrigger (экспериментальный API) ----- */
 async function scheduleTriggerNotification(triggerTime) {
   if (typeof TimestampTrigger === 'undefined') return false;
   if (!('showTrigger' in Notification.prototype)) return false;
@@ -272,8 +272,6 @@ function syncTimer() {
   let remaining = targetTime - now;
   let didTransition = false;
 
-  // Пересчитываем по реальным часам: переключение отрезков могло случиться,
-  // пока экран был выключен
   while (remaining <= 0) {
     beep(isWork ? 2 : 1);
     vibrate(isWork ? 2 : 1);
@@ -402,8 +400,6 @@ function createRepeatingTimer({ valueEl, startBtn, stopBtn, durationMs, label, t
       vibrate(2);
       showNotification();
 
-      // Перезапуск без остановки: сдвигаем targetTime вперёд.
-      // Пропускаем все «просроченные» интервалы, пока страница была в фоне.
       targetTime += durationMs;
       while (targetTime - Date.now() <= 0) {
         targetTime += durationMs;
@@ -486,3 +482,176 @@ const fiveMinTimer = createRepeatingTimer({
   label: '5 минут',
   tag: 'five-timer'
 });
+
+/* ============================
+   ТАБЛИЦА 10 × 300 (IndexedDB)
+   ============================ */
+const TABLE_DB = 'notes-table-db';
+const TABLE_STORE = 'table';
+const TABLE_KEY = 'main';
+const TABLE_ROWS = 300;
+const TABLE_COLS = 10;
+
+const tableBodyEl = document.getElementById('data-tbody');
+const tableStatusEl = document.getElementById('table-status');
+const tableClearBtn = document.getElementById('table-clear');
+
+let tableData = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
+let tableSaveTimer = null;
+
+function openTableDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(TABLE_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(TABLE_STORE)) {
+        db.createObjectStore(TABLE_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadTableRecord() {
+  try {
+    const db = await openTableDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(TABLE_STORE, 'readonly');
+      const req = tx.objectStore(TABLE_STORE).get(TABLE_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    console.warn('loadTableRecord:', e);
+    return null;
+  }
+}
+
+function normalizeTableRows(rows) {
+  const result = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
+  if (!Array.isArray(rows)) return result;
+  for (let r = 0; r < TABLE_ROWS; r++) {
+    const src = rows[r];
+    if (!Array.isArray(src)) continue;
+    for (let c = 0; c < TABLE_COLS; c++) {
+      const v = src[c];
+      result[r][c] = typeof v === 'string' ? v : (v == null ? '' : String(v));
+    }
+  }
+  return result;
+}
+
+function setTableStatus(text, saved) {
+  if (!tableStatusEl) return;
+  tableStatusEl.textContent = text;
+  tableStatusEl.classList.toggle('saved', !!saved);
+}
+
+async function persistTable() {
+  clearTimeout(tableSaveTimer);
+  tableSaveTimer = null;
+  setTableStatus('Сохранение…', false);
+  try {
+    const db = await openTableDb();
+    await new Promise((res, rej) => {
+      const tx = db.transaction(TABLE_STORE, 'readwrite');
+      tx.objectStore(TABLE_STORE).put({
+        id: TABLE_KEY,
+        rows: tableData,
+        updatedAt: Date.now()
+      });
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    setTableStatus('Сохранено', true);
+  } catch (e) {
+    console.warn('persistTable:', e);
+    setTableStatus('Ошибка сохранения', false);
+  }
+}
+
+function scheduleTableSave() {
+  setTableStatus('Изменения…', false);
+  clearTimeout(tableSaveTimer);
+  tableSaveTimer = setTimeout(persistTable, 500);
+}
+
+function renderTable() {
+  if (!tableBodyEl) return;
+
+  const frag = document.createDocumentFragment();
+
+  for (let r = 0; r < TABLE_ROWS; r++) {
+    const tr = document.createElement('tr');
+
+    const num = document.createElement('td');
+    num.className = 'row-num';
+    num.textContent = String(r + 1);
+    tr.appendChild(num);
+
+    for (let c = 0; c < TABLE_COLS; c++) {
+      const td = document.createElement('td');
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.dataset.r = String(r);
+      inp.dataset.c = String(c);
+      inp.value = tableData[r][c];
+      inp.autocomplete = 'off';
+      inp.spellcheck = false;
+      td.appendChild(inp);
+      tr.appendChild(td);
+    }
+
+    frag.appendChild(tr);
+  }
+
+  tableBodyEl.innerHTML = '';
+  tableBodyEl.appendChild(frag);
+}
+
+if (tableBodyEl) {
+  tableBodyEl.addEventListener('input', event => {
+    const inp = event.target;
+    if (!(inp instanceof HTMLInputElement)) return;
+    const r = Number(inp.dataset.r);
+    const c = Number(inp.dataset.c);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) return;
+    if (!tableData[r]) tableData[r] = Array(TABLE_COLS).fill('');
+    tableData[r][c] = inp.value;
+    scheduleTableSave();
+  });
+
+  // Досрочное сохранение при уходе из ячейки
+  tableBodyEl.addEventListener('change', event => {
+    const inp = event.target;
+    if (!(inp instanceof HTMLInputElement)) return;
+    if (inp.dataset.r === undefined) return;
+    if (tableSaveTimer) persistTable();
+  });
+}
+
+if (tableClearBtn) {
+  tableClearBtn.addEventListener('click', async () => {
+    if (!confirm('Очистить всю таблицу?')) return;
+    tableData = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
+    renderTable();
+    await persistTable();
+    setTableStatus('Очищено', true);
+  });
+}
+
+window.addEventListener('beforeunload', () => {
+  if (tableSaveTimer) persistTable();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && tableSaveTimer) persistTable();
+});
+
+(async function initTable() {
+  const record = await loadTableRecord();
+  tableData = normalizeTableRows(record && record.rows);
+  renderTable();
+  setTableStatus(record ? 'Загружено' : 'Пусто', !!record);
+})();
