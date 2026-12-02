@@ -487,7 +487,7 @@ const fiveMinTimer = createRepeatingTimer({
 });
 
 /* ============================
-   ТАБЛИЦА 20 × 400 (IndexedDB) + ФОРМУЛЫ
+   ТАБЛИЦА 20 × 400 (IndexedDB) + ФОРМУЛЫ + MOEX
    ============================ */
 const TABLE_DB = 'notes-table-db';
 const TABLE_STORE = 'table';
@@ -499,6 +499,36 @@ const tableClearBtn = document.getElementById('table-clear');
 
 let tableData = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
 let tableSaveTimer = null;
+
+/* ----- Котировки Мосбиржи ----- */
+const MOEX_BASE = 'https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities';
+const moexCache = new Map();
+const MOEX_TTL_MS = 5 * 60 * 1000;
+
+async function fetchMoexPrice(ticker) {
+  const key = ticker.toUpperCase();
+  const cached = moexCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < MOEX_TTL_MS) {
+    return cached.price;
+  }
+
+  const url = `${MOEX_BASE}/${encodeURIComponent(key)}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,LAST`;
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return '#NET!';
+    const json = await res.json();
+    const rows = (json.marketdata && json.marketdata.rows) || [];
+    if (rows.length === 0) return '#N/A';
+    const price = rows[0].LAST;
+    if (price === null || price === undefined) return '#N/A';
+    const num = Number(price);
+    moexCache.set(key, { price: num, fetchedAt: Date.now() });
+    return num;
+  } catch (e) {
+    return '#NET!';
+  }
+}
 
 /* ----- Формулы ----- */
 const CELL_REF = /([A-Z]+)(\d+)/gi;
@@ -545,6 +575,14 @@ function cellValueAt(r, c, stack = []) {
 
 function evaluateFormula(expr, stack) {
   try {
+    /* MOEX("TICKER") / MOEX(TICKER) — метка, асинхронно подставит цена */
+    expr = expr.replace(/MOEX\s*$\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.]+))\s*$/gi, (m, q1, q2, bare) => {
+      const ticker = (q1 || q2 || bare || '').trim();
+      if (!ticker) return '#VALUE!';
+      return `__MOEX_${ticker}__`;
+    });
+
+    /* Диапазонные функции: SUM / AVERAGE / MIN / MAX / COUNT */
     expr = expr.replace(/([A-Z]+)\s*$\s*([A-Z]+\d+)\s*:\s*([A-Z]+\d+)\s*$/gi, (m, fn, from, to) => {
       const a = parseCellRef(from), b = parseCellRef(to);
       if (!a || !b) return '0';
@@ -564,11 +602,13 @@ function evaluateFormula(expr, stack) {
       return '0';
     });
 
+    /* Одиночные ссылки B3 -> число */
     expr = expr.replace(CELL_REF, (m) => {
       const p = parseCellRef(m);
       return p === null ? '0' : String(cellValueAt(p.r, p.c, stack));
     });
 
+    /* Только арифметика — никакого произвольного кода */
     if (!/^[\d\s+\-*/().,]+$/.test(expr)) return '#VALUE!';
     const result = Function(`"use strict"; return (${expr.replace(/,/g, '.')})`)();
     return Number.isFinite(result) ? result : '#VALUE!';
@@ -577,10 +617,22 @@ function evaluateFormula(expr, stack) {
   }
 }
 
-function computedCellValue(r, c) {
+/* ----- Асинхронное вычисление ячейки (с MOEX) ----- */
+async function computedCellValueAsync(r, c) {
   const raw = tableData[r]?.[c];
   if (typeof raw === 'string' && raw.startsWith('=')) {
-    return evaluateFormula(raw.slice(1), []);
+    const text = evaluateFormula(raw.slice(1), []);
+    if (typeof text === 'string' && text.includes('__MOEX_')) {
+      let result = text;
+      const matches = text.match(/__MOEX_([A-Za-z0-9_.]+)__/g) || [];
+      for (const m of matches) {
+        const ticker = m.slice(7, -2);
+        const price = await fetchMoexPrice(ticker);
+        result = result.split(m).join(String(price));
+      }
+      return result;
+    }
+    return text;
   }
   return raw ?? '';
 }
@@ -598,11 +650,11 @@ function setSelectedCell(r, c) {
   }
 }
 
-function updateCellPreview(r, c) {
+async function updateCellPreview(r, c) {
   const panel = document.getElementById('cell-preview');
   if (!panel) return;
   const raw = tableData[r]?.[c] ?? '';
-  const computed = computedCellValue(r, c);
+  const computed = await computedCellValueAsync(r, c);
   panel.querySelector('.cell-addr').textContent = `${colIndexToLetters(c)}${r + 1}`;
   panel.querySelector('.cell-raw').textContent = raw;
   panel.querySelector('.cell-value').textContent = typeof computed === 'number' ? String(computed) : String(computed);
@@ -732,9 +784,14 @@ function renderTableBody() {
         inp.type = 'text';
         inp.dataset.r = String(r);
         inp.dataset.c = String(c);
-        inp.value = rowData[c] || '';
         inp.autocomplete = 'off';
         inp.spellcheck = false;
+
+        (async () => {
+          const val = await computedCellValueAsync(r, c);
+          inp.value = val;
+        })();
+
         td.appendChild(inp);
         tr.appendChild(td);
       }
@@ -764,6 +821,9 @@ if (tableBodyEl) {
     tableData[r][c] = inp.value;
     scheduleTableSave();
     if (selectedCell && selectedCell.r === r && selectedCell.c === c) updateCellPreview(r, c);
+    if (typeof inp.value === 'string' && inp.value.startsWith('=') && inp.value.includes('MOEX')) {
+      moexCache.clear();
+    }
   });
 
   tableBodyEl.addEventListener('click', event => {
@@ -789,6 +849,18 @@ if (tableBodyEl) {
     setSelectedCell(nr, nc);
     const inp = document.querySelector(`#data-table input[data-r="${nr}"][data-c="${nc}"]`);
     if (inp) inp.focus();
+  });
+}
+
+/* ----- Кнопка «Пересчитать» ----- */
+let recalcBtn = document.getElementById('table-recalc');
+if (recalcBtn) {
+  recalcBtn.addEventListener('click', async () => {
+    moexCache.clear();
+    setTableStatus('Пересчёт…', false);
+    await renderTableBody();
+    if (selectedCell) await updateCellPreview(selectedCell.r, selectedCell.c);
+    setTableStatus('Пересчитано', true);
   });
 }
 

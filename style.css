@@ -314,3 +314,7 @@ li {
   min-width: 80px;
   text-align: right;
 }
+
+#table-recalc {
+  background: #0f766e;
+}
