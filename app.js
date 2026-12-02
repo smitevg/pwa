@@ -568,9 +568,7 @@ function cellValueAt(r, c, stack = []) {
   if (typeof raw === 'string' && raw.startsWith('=')) {
     return evaluateFormula(raw.slice(1), [...stack, key]);
   }
-  if (raw === '' || raw == null) return 0;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : 0;
+  return raw;
 }
 
 function evaluateFormula(expr, stack) {
@@ -811,23 +809,110 @@ function renderTable() {
 }
 
 if (tableBodyEl) {
-  tableBodyEl.addEventListener('input', event => {
-    const inp = event.target;
-    if (!(inp instanceof HTMLInputElement)) return;
-    const r = Number(inp.dataset.r);
-    const c = Number(inp.dataset.c);
+  tableBodyEl.addEventListener('focusin', event => {
+    const el = event.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    const r = Number(el.dataset.r);
+    const c = Number(el.dataset.c);
     if (!Number.isInteger(r) || !Number.isInteger(c)) return;
-    if (!tableData[r]) tableData[r] = Array(TABLE_COLS).fill('');
-    tableData[r][c] = inp.value;
-    scheduleTableSave();
-    if (selectedCell && selectedCell.r === r && selectedCell.c === c) updateCellPreview(r, c);
-    if (typeof inp.value === 'string' && inp.value.startsWith('=') && inp.value.includes('MOEX')) {
-      moexCache.clear();
-    }
+
+    setSelectedCell(r, c);
+
+    const raw = (tableData[r] && tableData[r][c] !== undefined) ? tableData[r][c] : '';
+    const computed = el.value;
+
+    const ta = document.createElement('textarea');
+    ta.dataset.r = String(r);
+    ta.dataset.c = String(c);
+    ta.value = raw;
+    ta.placeholder = computed;
+
+    ta.addEventListener('keydown', function onTaKeydown(e) {
+      if (e.key === 'Escape') {
+        ta.value = '';
+        e.preventDefault();
+        ta.blur();
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        const nr = Math.min(TABLE_ROWS - 1, r + 1);
+        setSelectedCell(nr, c);
+        const next = document.querySelector(`#data-table input[data-r="${nr}"][data-c="${c}"]`);
+        if (next) next.focus();
+        e.preventDefault();
+        return;
+      }
+      let nr = r, nc = c;
+      if (e.key === 'ArrowUp') nr = Math.max(0, r - 1);
+      else if (e.key === 'ArrowDown') nr = Math.min(TABLE_ROWS - 1, r + 1);
+      else if (e.key === 'ArrowLeft') nc = Math.max(0, c - 1);
+      else if (e.key === 'ArrowRight') nc = Math.min(TABLE_COLS - 1, c + 1);
+      else if (e.key === 'Tab') {
+        nc = c + (e.shiftKey ? -1 : 1);
+        if (nc < 0) { nc = TABLE_COLS - 1; nr = Math.max(0, r - 1); }
+        else if (nc >= TABLE_COLS) { nc = 0; nr = Math.min(TABLE_ROWS - 1, r + 1); }
+      }
+      if (nr !== r || nc !== c) {
+        const sel = window.getSelection();
+        if (sel.rangeCount) {
+          const range = sel.getRangeAt(0);
+          try { range.collapse(false); } catch (_) {}
+        }
+        setSelectedCell(nr, nc);
+        const next = document.querySelector(`#data-table input[data-r="${nr}"][data-c="${nc}"]`);
+        if (next) next.focus();
+        e.preventDefault();
+      }
+    });
+
+    ta.addEventListener('input', () => {
+      tableData[r][c] = ta.value;
+      scheduleTableSave();
+      if (selectedCell && selectedCell.r === r && selectedCell.c === c) updateCellPreview(r, c);
+      if (typeof ta.value === 'string' && ta.value.startsWith('=') && ta.value.includes('MOEX')) {
+        moexCache.clear();
+      }
+    });
+
+    el.replaceWith(ta);
+    ta.focus();
+  });
+
+  tableBodyEl.addEventListener('focusout', event => {
+    const el = event.target;
+    if (!(el instanceof HTMLTextAreaElement)) return;
+    const r = Number(el.dataset.r);
+    const c = Number(el.dataset.c);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) return;
+
+    const raw = el.value;
+    const computed = el.placeholder || '';
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.dataset.r = String(r);
+    inp.dataset.c = String(c);
+    inp.autocomplete = 'off';
+    inp.spellcheck = false;
+    inp.value = computed;
+
+    el.replaceWith(inp);
+
+    (async () => {
+      const val = await computedCellValueAsync(r, c);
+      inp.value = val;
+    })();
+
+    inp.addEventListener('focusin', event => {
+      event.stopPropagation();
+    });
+
+    inp.focus();
   });
 
   tableBodyEl.addEventListener('click', event => {
-    const inp = event.target.closest('input[data-r][data-c]');
+    const el = event.target;
+    const inp = el.closest('input[data-r][data-c], textarea[data-r][data-c]');
     if (!inp) return;
     setSelectedCell(Number(inp.dataset.r), Number(inp.dataset.c));
   });
