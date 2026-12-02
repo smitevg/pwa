@@ -4,8 +4,8 @@
 const DB_NAME = 'notes-db';
 const STORE_NAME = 'notes';
 
-const TABLE_ROWS = 2000;
-const TABLE_COLS = 30;
+const TABLE_ROWS = 400;
+const TABLE_COLS = 20;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -202,8 +202,8 @@ async function showTimerNotification() {
 
   const title = isWork ? 'Перерыв закончен!' : 'Работа завершена!';
   const body = isWork
-    ? 'Возвращайтесь к работе на 25 минут.'
-    : 'Пора сделать перерыв на 5 минут.';
+  ? 'Возвращайтесь к работе на 25 минут.'
+  : 'Пора сделать перерыв на 5 минут.';
 
   try {
     if (navigator.serviceWorker) {
@@ -249,8 +249,8 @@ async function scheduleTriggerNotification(triggerTime) {
     const trigger = new TimestampTrigger(triggerTime);
     const title = wasWork ? 'Работа завершена!' : 'Перерыв закончен!';
     const body = wasWork
-      ? 'Пора сделать перерыв на 5 минут.'
-      : 'Возвращайтесь к работе на 25 минут.';
+    ? 'Пора сделать перерыв на 5 минут.'
+    : 'Возвращайтесь к работе на 25 минут.';
 
     await reg.showNotification(title, {
       body,
@@ -380,8 +380,8 @@ async function initBackgroundFeatures() {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js')
-    .then(() => initBackgroundFeatures())
-    .catch(err => console.error('SW register:', err));
+  .then(() => initBackgroundFeatures())
+  .catch(err => console.error('SW register:', err));
 }
 
 /* ============================
@@ -487,7 +487,7 @@ const fiveMinTimer = createRepeatingTimer({
 });
 
 /* ============================
-   ТАБЛИЦА 30 × 2000 (IndexedDB)
+   ТАБЛИЦА 20 × 400 (IndexedDB) + ФОРМУЛЫ
    ============================ */
 const TABLE_DB = 'notes-table-db';
 const TABLE_STORE = 'table';
@@ -499,6 +499,115 @@ const tableClearBtn = document.getElementById('table-clear');
 
 let tableData = Array.from({ length: TABLE_ROWS }, () => Array(TABLE_COLS).fill(''));
 let tableSaveTimer = null;
+
+/* ----- Формулы ----- */
+const CELL_REF = /([A-Z]+)(\d+)/gi;
+
+function colLetterToIndex(letters) {
+  let n = 0;
+  for (let i = 0; i < letters.length; i++) {
+    n = n * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return n - 1;
+}
+
+function colIndexToLetters(c) {
+  let s = '';
+  c += 1;
+  while (c > 0) {
+    c--;
+    s = String.fromCharCode(65 + (c % 26)) + s;
+    c = Math.floor(c / 26);
+  }
+  return s;
+}
+
+function parseCellRef(ref) {
+  const m = /^([A-Z]+)(\d+)$/i.exec(ref);
+  if (!m) return null;
+  const c = colLetterToIndex(m[1].toUpperCase());
+  const r = Number(m[2]) - 1;
+  if (c < 0 || c >= TABLE_COLS || r < 0 || r >= TABLE_ROWS) return null;
+  return { r, c };
+}
+
+function cellValueAt(r, c, stack = []) {
+  const key = `${r}:${c}`;
+  if (stack.includes(key)) return '#REF!';
+  const raw = (tableData[r] && tableData[r][c] !== undefined) ? tableData[r][c] : '';
+  if (typeof raw === 'string' && raw.startsWith('=')) {
+    return evaluateFormula(raw.slice(1), [...stack, key]);
+  }
+  if (raw === '' || raw == null) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function evaluateFormula(expr, stack) {
+  try {
+    expr = expr.replace(/([A-Z]+)\s*$\s*([A-Z]+\d+)\s*:\s*([A-Z]+\d+)\s*$/gi, (m, fn, from, to) => {
+      const a = parseCellRef(from), b = parseCellRef(to);
+      if (!a || !b) return '0';
+      const vals = [];
+      for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++) {
+        for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++) {
+          const v = cellValueAt(r, c, stack);
+          if (typeof v === 'number' && Number.isFinite(v)) vals.push(v);
+        }
+      }
+      const fnU = fn.toUpperCase();
+      if (fnU === 'SUM') return String(vals.reduce((s, v) => s + v, 0));
+      if (fnU === 'AVERAGE') return vals.length ? String(vals.reduce((s, v) => s + v, 0) / vals.length) : '0';
+      if (fnU === 'MIN') return vals.length ? String(Math.min(...vals)) : '0';
+      if (fnU === 'MAX') return vals.length ? String(Math.max(...vals)) : '0';
+      if (fnU === 'COUNT') return String(vals.length);
+      return '0';
+    });
+
+    expr = expr.replace(CELL_REF, (m) => {
+      const p = parseCellRef(m);
+      return p === null ? '0' : String(cellValueAt(p.r, p.c, stack));
+    });
+
+    if (!/^[\d\s+\-*/().,]+$/.test(expr)) return '#VALUE!';
+    const result = Function(`"use strict"; return (${expr.replace(/,/g, '.')})`)();
+    return Number.isFinite(result) ? result : '#VALUE!';
+  } catch (e) {
+    return '#ERROR!';
+  }
+}
+
+function computedCellValue(r, c) {
+  const raw = tableData[r]?.[c];
+  if (typeof raw === 'string' && raw.startsWith('=')) {
+    return evaluateFormula(raw.slice(1), []);
+  }
+  return raw ?? '';
+}
+
+/* ----- Выделение ----- */
+let selectedCell = null;
+
+function setSelectedCell(r, c) {
+  selectedCell = { r, c };
+  document.querySelectorAll('#data-table td.selected').forEach(td => td.classList.remove('selected'));
+  const inp = document.querySelector(`#data-table input[data-r="${r}"][data-c="${c}"]`);
+  if (inp) {
+    inp.closest('td').classList.add('selected');
+    updateCellPreview(r, c);
+  }
+}
+
+function updateCellPreview(r, c) {
+  const panel = document.getElementById('cell-preview');
+  if (!panel) return;
+  const raw = tableData[r]?.[c] ?? '';
+  const computed = computedCellValue(r, c);
+  panel.querySelector('.cell-addr').textContent = `${colIndexToLetters(c)}${r + 1}`;
+  panel.querySelector('.cell-raw').textContent = raw;
+  panel.querySelector('.cell-value').textContent = typeof computed === 'number' ? String(computed) : String(computed);
+  panel.hidden = false;
+}
 
 function openTableDb() {
   return new Promise((resolve, reject) => {
@@ -587,7 +696,7 @@ function renderTableHeader() {
   tr.appendChild(document.createElement('th'));
   for (let c = 0; c < TABLE_COLS; c++) {
     const th = document.createElement('th');
-    th.textContent = String(c + 1);
+    th.textContent = colIndexToLetters(c);
     tr.appendChild(th);
   }
   thead.innerHTML = '';
@@ -606,13 +715,11 @@ function renderTableBody() {
 
   function step() {
     if (myToken !== renderToken) return;
-
     const frag = document.createDocumentFragment();
     const end = Math.min(r + CHUNK_ROWS, TABLE_ROWS);
 
     for (; r < end; r++) {
       const tr = document.createElement('tr');
-
       const num = document.createElement('td');
       num.className = 'row-num';
       num.textContent = String(r + 1);
@@ -635,10 +742,7 @@ function renderTableBody() {
     }
 
     tableBodyEl.appendChild(frag);
-
-    if (r < TABLE_ROWS) {
-      requestAnimationFrame(step);
-    }
+    if (r < TABLE_ROWS) requestAnimationFrame(step);
   }
 
   requestAnimationFrame(step);
@@ -659,13 +763,32 @@ if (tableBodyEl) {
     if (!tableData[r]) tableData[r] = Array(TABLE_COLS).fill('');
     tableData[r][c] = inp.value;
     scheduleTableSave();
+    if (selectedCell && selectedCell.r === r && selectedCell.c === c) updateCellPreview(r, c);
   });
 
-  tableBodyEl.addEventListener('change', event => {
-    const inp = event.target;
-    if (!(inp instanceof HTMLInputElement)) return;
-    if (inp.dataset.r === undefined) return;
-    if (tableSaveTimer) persistTable();
+  tableBodyEl.addEventListener('click', event => {
+    const inp = event.target.closest('input[data-r][data-c]');
+    if (!inp) return;
+    setSelectedCell(Number(inp.dataset.r), Number(inp.dataset.c));
+  });
+
+  tableBodyEl.addEventListener('keydown', event => {
+    if (!selectedCell) return;
+    const { r, c } = selectedCell;
+    let nr = r, nc = c;
+    if (event.key === 'ArrowUp') nr = Math.max(0, r - 1);
+    else if (event.key === 'ArrowDown') nr = Math.min(TABLE_ROWS - 1, r + 1);
+    else if (event.key === 'ArrowLeft') nc = Math.max(0, c - 1);
+    else if (event.key === 'ArrowRight') nc = Math.min(TABLE_COLS - 1, c + 1);
+    else if (event.key === 'Tab') {
+      nc = c + (event.shiftKey ? -1 : 1);
+      if (nc < 0) { nc = TABLE_COLS - 1; nr = Math.max(0, r - 1); }
+      else if (nc >= TABLE_COLS) { nc = 0; nr = Math.min(TABLE_ROWS - 1, r + 1); }
+      event.preventDefault();
+    } else return;
+    setSelectedCell(nr, nc);
+    const inp = document.querySelector(`#data-table input[data-r="${nr}"][data-c="${nc}"]`);
+    if (inp) inp.focus();
   });
 }
 
@@ -883,7 +1006,7 @@ function sha256Hex(text) {
 /* ============================
    ШИФРОВАНИЕ ЯЧЕЕК ТАБЛИЦЫ
    ============================ */
-const ENC_MAGIC = new Uint8Array([0x4E, 0x54, 0x42, 0x01]); // "NTB" + версия 1
+const ENC_MAGIC = new Uint8Array([0x4E, 0x54, 0x42, 0x01]);
 const ENC_PREFIX = 'enc:';
 
 function getMasterKey() {
@@ -943,8 +1066,8 @@ function decryptCell(row, col, b64Payload) {
   for (let i = 0; i < ENC_MAGIC.length; i++) {
     if (buf[i] !== ENC_MAGIC[i]) {
       throw new Error(
-        `Расшифровка не удалась (строка ${row + 1}, столбец ${col + 1}). ` +
-        `Проверьте мастер-значение в поле "hash-target".`
+          `Расшифровка не удалась (строка ${row + 1}, столбец ${col + 1}). ` +
+          `Проверьте мастер-значение в поле "hash-target".`
       );
     }
   }
@@ -1001,8 +1124,8 @@ function decryptAllCells() {
 
   if (totalErrors) {
     alert(
-      `Не удалось расшифровать ${totalErrors} ячеек.\n` +
-      firstError.message
+        `Не удалось расшифровать ${totalErrors} ячеек.\n` +
+        firstError.message
     );
     setTableStatus(`Ошибок: ${totalErrors}`, false);
   } else {
@@ -1011,10 +1134,10 @@ function decryptAllCells() {
 }
 
 document.getElementById('table-encrypt')
-  ?.addEventListener('click', encryptAllCells);
+?.addEventListener('click', encryptAllCells);
 
 document.getElementById('table-decrypt')
-  ?.addEventListener('click', decryptAllCells);
+?.addEventListener('click', decryptAllCells);
 
 /* ============================
    SHA-256 ХЕШИРОВАНИЕ (UI)
@@ -1046,41 +1169,17 @@ function showHashResult(text, isError) {
 function handleHash() {
   const source = hashSourceInput;
   if (!source) {
-    showHashResult('Кликните в поле или ячейку и введите текст', true);
+    showHashResult('Нет источника', true);
     return;
   }
-
-  const text = source.value;
-  if (!text) {
-    showHashResult('Поле пустое', true);
-    return;
-  }
-
+  const text = source.value ?? '';
   try {
-    const hash = sha256Hex(text);
-    source.value = hash;
-
-    if (source.dataset && source.dataset.r !== undefined) {
-      source.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-
-    const label = source === hashInputEl ? 'поле хеша' : 'ячейку';
-    showHashResult(`SHA-256 записан в ${label}`, false);
+    showHashResult(sha256Hex(text), false);
   } catch (e) {
-    console.warn('sha256:', e);
-    showHashResult(e.message || String(e), true);
+    showHashResult(e.message || 'Ошибка', true);
   }
 }
 
 if (hashBtnEl) {
   hashBtnEl.addEventListener('click', handleHash);
-}
-
-if (hashInputEl) {
-  hashInputEl.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      handleHash();
-    }
-  });
 }
