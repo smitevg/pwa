@@ -51,67 +51,6 @@ li {
   border-radius: 8px;
 }
 
-.timer {
-  text-align: center;
-  margin: 12px 0 16px;
-}
-
-.timer-value {
-  display: block;
-  font-size: 48px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 2px;
-  color: #2563eb;
-}
-
-.timer-controls {
-  margin-top: 8px;
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-}
-
-.timer-controls button {
-  padding: 8px 16px;
-  font-size: 14px;
-}
-
-#timer-stop {
-  background: #d97706;
-}
-
-#timer-stop[disabled] {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.mini-timer .timer-value {
-  font-size: 32px;
-  color: #d97706;
-}
-
-#mini-timer-stop {
-  background: #d97706;
-}
-
-#mini-timer-stop[disabled] {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-#five-timer .timer-value {
-  color: #059669;
-}
-
-#five-timer-stop {
-  background: #d97706;
-}
-
-#five-timer-stop[disabled] {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 /* ---------- Таблица ---------- */
 .table-section {
   margin-top: 24px;
@@ -296,15 +235,12 @@ li {
   display: flex;
   gap: 12px;
   align-items: baseline;
-  margin-top: 8px;
+  margin-bottom: 16px;
   padding: 8px 12px;
   background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   font-size: 13px;
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
 }
 
 .cell-preview .cell-addr {

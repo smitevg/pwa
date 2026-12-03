@@ -12,29 +12,7 @@
   <main>
     <h1>Мои заметки v0.3</h1>
 
-    <div id="timer" class="timer">
-      <span id="timer-value">25:00</span>
-      <div class="timer-controls">
-        <button id="timer-start" type="button">Старт</button>
-        <button id="timer-stop" type="button" disabled>Стоп</button>
-      </div>
-    </div>
-
-    <div id="mini-timer" class="timer mini-timer">
-      <span id="mini-timer-value" class="timer-value">01:00</span>
-      <div class="timer-controls">
-        <button id="mini-timer-start" type="button">Старт (1 мин)</button>
-        <button id="mini-timer-stop" type="button" disabled>Стоп</button>
-      </div>
-    </div>
-
-    <div id="five-timer" class="timer mini-timer five-timer">
-      <span id="five-timer-value" class="timer-value">05:00</span>
-      <div class="timer-controls">
-        <button id="five-timer-start" type="button">Старт (5 мин)</button>
-        <button id="five-timer-stop" type="button" disabled>Стоп</button>
-      </div>
-    </div>
+    <div id="cell-preview" class="cell-preview" hidden> <span class="cell-addr"></span> <span class="cell-raw"></span> <span class="cell-value"></span> </div>
 
     <form id="note-form">
       <input id="note-input" type="text" placeholder="Новая заметка" required>
@@ -62,7 +40,6 @@
           <tbody id="data-tbody"></tbody>
         </table>
       </div>
-      <div id="cell-preview" class="cell-preview" hidden> <span class="cell-addr"></span> <span class="cell-raw"></span> <span class="cell-value"></span> </div>
       <div class="table-controls">
         <button id="table-encrypt" type="button">Зашифровать</button>
         <button id="table-decrypt" type="button">Расшифровать</button>
